@@ -18,6 +18,16 @@ TWO_WORD_BRANDS = ["Land Rover", "Alfa Romeo", "Aston Martin", "Mercedes Benz",
 
 
 # ---------------------------------------------------------------- helpers
+def as_text(series):
+    """Always give a text column (works even if the column is empty)."""
+    return series.astype("string")
+
+
+def column(df, name):
+    """Return the column, or an empty column if it does not exist."""
+    return df[name] if name in df.columns else pd.Series(np.nan, index=df.index)
+
+
 def to_number(value):
     """'5 500 000 F CFA' -> 5500000.0 ; 'NC' or empty -> NaN"""
     if pd.isna(value):
@@ -92,38 +102,41 @@ def clean_dakar_auto(raw: pd.DataFrame) -> pd.DataFrame:
         df = df.drop_duplicates(subset="reference")
 
     # 2. Title = 'Brand Model Year'
-    title = df["title"].apply(clean_text)
+    title = as_text(column(df, "title").apply(clean_text))
     year = title.str.extract(r"(\d{4})$")[0]
     title_without_year = title.str.replace(r"\s*\d+$", "", regex=True)
     brand_model = title_without_year.apply(split_brand_model)
 
-    out = pd.DataFrame()
-    out["marque"] = brand_model.str[0].apply(title_case_brand)
-    out["modele"] = brand_model.str[1].apply(clean_model)
+    out = pd.DataFrame(index=df.index)
+    out["marque"] = brand_model.apply(lambda t: t[0]).apply(title_case_brand)
+    out["modele"] = brand_model.apply(lambda t: t[1]).apply(clean_model)
     out["annee"] = pd.to_numeric(year, errors="coerce").apply(valid_year)
-    out["etat"] = df["condition"].apply(clean_text)
-    out["prix"] = df["price"].apply(to_number)
-    out["kilometrage"] = df["mileage"].apply(to_number)
-    out["boite_vitesse"] = df["transmission"].apply(clean_text)
-    out["carburant"] = df["fuel"].apply(clean_text)
-    out["proprietaire"] = (df["owner"].apply(clean_text)
+    out["etat"] = column(df, "condition").apply(clean_text)
+    out["prix"] = column(df, "price").apply(to_number)
+    out["kilometrage"] = column(df, "mileage").apply(to_number)
+    out["boite_vitesse"] = column(df, "transmission").apply(clean_text)
+    out["carburant"] = column(df, "fuel").apply(clean_text)
+    out["proprietaire"] = (as_text(column(df, "owner").apply(clean_text))
                            .str.replace(r"^Par\s+", "", regex=True))
 
     # 3. Image: complete the relative link, remove the empty logo
-    img = df["img_link-src"].apply(clean_text)
-    img = img.where(~img.fillna("").str.contains("empty_car_logo"), np.nan)
+    img = column(df, "img_link-src").apply(clean_text)
+    img = img.where(~as_text(img).fillna("").str.contains("empty_car_logo"), np.nan)
     out["image_url"] = img.apply(
         lambda x: x if pd.isna(x) or str(x).startswith("http") else DAKAR_AUTO_URL + x)
 
     # 4. Category: 'Berlines & breaks\t\t\tOccasion' -> 'Berlines & breaks'
-    category = df["category_condition"].apply(clean_text)
+    category = as_text(column(df, "category_condition").apply(clean_text))
     out["categorie"] = category.str.replace(r"\s*(Occasion|Neuf)$", "", regex=True)
 
     # 5. Unrealistic values -> NaN
     out.loc[out["prix"] < 100_000, "prix"] = np.nan
     out.loc[(out["kilometrage"] <= 0) | (out["kilometrage"] > 1_000_000), "kilometrage"] = np.nan
 
-    out["annee"] = out["annee"].astype("Int64")
+    out = out.astype(object).where(out.notna(), None)
+    out["annee"] = pd.to_numeric(out["annee"]).astype("Int64")
+    for col in ["prix", "kilometrage"]:
+        out[col] = pd.to_numeric(out[col], errors="coerce")
     return out.reset_index(drop=True)
 
 
@@ -134,22 +147,25 @@ def clean_gaaraas(raw: pd.DataFrame) -> pd.DataFrame:
     title ('2008 Citroen C3'), price, mileage, gearbox, region
     """
     df = raw.copy()
-    title = df["title"].apply(clean_text)
+    title = as_text(column(df, "title").apply(clean_text))
     year = title.str.extract(r"^(\d{4})")[0]
     brand_model = title.str.replace(r"^\d{4}\s*", "", regex=True).apply(split_brand_model)
 
-    out = pd.DataFrame()
-    out["marque"] = brand_model.str[0].apply(title_case_brand)
-    out["modele"] = brand_model.str[1].apply(clean_model)
+    out = pd.DataFrame(index=df.index)
+    out["marque"] = brand_model.apply(lambda t: t[0]).apply(title_case_brand)
+    out["modele"] = brand_model.apply(lambda t: t[1]).apply(clean_model)
     out["annee"] = pd.to_numeric(year, errors="coerce").apply(valid_year)
-    out["prix"] = df["price"].apply(to_number)
-    out["kilometrage"] = df["mileage"].apply(to_number)
-    out["boite_vitesse"] = df["gearbox"].apply(clean_text)
-    out["region"] = df["region"].apply(clean_text)
+    out["prix"] = column(df, "price").apply(to_number)
+    out["kilometrage"] = column(df, "mileage").apply(to_number)
+    out["boite_vitesse"] = column(df, "gearbox").apply(clean_text)
+    out["region"] = column(df, "region").apply(clean_text)
 
     out.loc[out["prix"] < 100_000, "prix"] = np.nan
     out.loc[(out["kilometrage"] <= 0) | (out["kilometrage"] > 1_000_000), "kilometrage"] = np.nan
 
     out = out.drop_duplicates()
-    out["annee"] = out["annee"].astype("Int64")
+    out = out.astype(object).where(out.notna(), None)
+    out["annee"] = pd.to_numeric(out["annee"]).astype("Int64")
+    for col in ["prix", "kilometrage"]:
+        out[col] = pd.to_numeric(out[col], errors="coerce")
     return out.reset_index(drop=True)
